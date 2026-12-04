@@ -13,6 +13,7 @@ require_once __DIR__ . '/../middleware/AuthMiddleware.php';
 require_once __DIR__ . '/../controllers/AuthController.php';
 require_once __DIR__ . '/../controllers/AdminController.php';
 require_once __DIR__ . '/../controllers/ClienteController.php';
+require_once __DIR__ . '/../controllers/OrdenController.php';
 
 $method = $_SERVER['REQUEST_METHOD'];
 $path = rtrim(parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH), '/') ?: '/';
@@ -20,6 +21,7 @@ $path = rtrim(parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH), '/') ?: '/';
 $authController    = new AuthController($pdo);
 $adminController   = new AdminController($pdo);
 $clienteController = new ClienteController($pdo);
+$ordenController   = new OrdenController($pdo);
 
 match (true) {
     $path === '/' && $method === 'GET' => empty($_SESSION['user'])
@@ -31,26 +33,34 @@ match (true) {
     $path === '/login'  && $method === 'POST' => $authController->login(),
     $path === '/logout' && $method === 'POST' => $authController->logout(),
 
-    // Panel y módulos Admin (HU1, HU2, HU5 base)
-    $path === '/admin'                   && $method === 'GET'  => $adminController->dashboard(),
-    $path === '/admin/mecanicos'         && $method === 'GET'  => $adminController->mecanicos(),
-    $path === '/admin/mecanicos/crear'   && $method === 'POST' => $adminController->crearMecanico(),
-    $path === '/admin/mecanicos/toggle'  && $method === 'POST' => $adminController->toggleMecanico(),
-    $path === '/admin/catalogo'          && $method === 'GET'  => $adminController->catalogo(),
-    $path === '/admin/catalogo/crear'    && $method === 'POST' => $adminController->crearCatalogo(),
-    $path === '/admin/catalogo/editar'   && $method === 'POST' => $adminController->editarCatalogo(),
-    $path === '/admin/catalogo/toggle'   && $method === 'POST' => $adminController->toggleCatalogo(),
+    // Admin (HU1, HU2, HU5 base)
+    $path === '/admin'                  && $method === 'GET'  => $adminController->dashboard(),
+    $path === '/admin/mecanicos'        && $method === 'GET'  => $adminController->mecanicos(),
+    $path === '/admin/mecanicos/crear'  && $method === 'POST' => $adminController->crearMecanico(),
+    $path === '/admin/mecanicos/toggle' && $method === 'POST' => $adminController->toggleMecanico(),
+    $path === '/admin/catalogo'         && $method === 'GET'  => $adminController->catalogo(),
+    $path === '/admin/catalogo/crear'   && $method === 'POST' => $adminController->crearCatalogo(),
+    $path === '/admin/catalogo/editar'  && $method === 'POST' => $adminController->editarCatalogo(),
+    $path === '/admin/catalogo/toggle'  && $method === 'POST' => $adminController->toggleCatalogo(),
 
     // Clientes y Vehículos (HU2)
-    $path === '/admin/clientes'          && $method === 'GET'  => $clienteController->index(),
-    $path === '/admin/clientes/crear'    && $method === 'POST' => $clienteController->crear(),
-    $path === '/admin/vehiculos/crear'   && $method === 'POST' => $clienteController->agregarVehiculo(),
+    $path === '/admin/clientes'         && $method === 'GET'  => $clienteController->index(),
+    $path === '/admin/clientes/crear'   && $method === 'POST' => $clienteController->crear(),
+    $path === '/admin/vehiculos/crear'  && $method === 'POST' => $clienteController->agregarVehiculo(),
 
-    // Paneles base Mecánico y Cliente (se completan en Bloques 3 y 4)
-    $path === '/mecanico' && $method === 'GET' => (function () {
-        AuthMiddleware::requireRole(['mecanico']);
-        require __DIR__ . '/../views/mecanico/dashboard.php';
-    })(),
+    // Órdenes de Servicio (HU3, HU4, HU5)
+    $path === '/admin/ordenes'          && $method === 'GET'  => $ordenController->indexAdmin(),
+    $path === '/admin/ordenes/crear'    && $method === 'GET'  => $ordenController->showCrear(),
+    $path === '/admin/ordenes/crear'    && $method === 'POST' => $ordenController->crear(),
+    $path === '/mecanico'               && $method === 'GET'  => $ordenController->indexMecanico(),
+
+    $method === 'GET'  && preg_match('#^/ordenes/(\d+)$#', $path, $m) === 1                   => $ordenController->detalle((int) $m[1]),
+    $method === 'POST' && preg_match('#^/ordenes/(\d+)/diagnostico$#', $path, $m) === 1       => $ordenController->guardarDiagnostico((int) $m[1]),
+    $method === 'POST' && preg_match('#^/ordenes/(\d+)/estado$#', $path, $m) === 1            => $ordenController->avanzarEstado((int) $m[1]),
+    $method === 'POST' && preg_match('#^/ordenes/(\d+)/detalles/agregar$#', $path, $m) === 1  => $ordenController->agregarDetalle((int) $m[1]),
+    $method === 'POST' && preg_match('#^/ordenes/(\d+)/detalles/eliminar$#', $path, $m) === 1 => $ordenController->eliminarDetalle((int) $m[1]),
+
+    // Portal Cliente (se completa en Bloque 4)
     $path === '/cliente' && $method === 'GET' => (function () {
         AuthMiddleware::requireRole(['cliente']);
         require __DIR__ . '/../views/cliente/dashboard.php';

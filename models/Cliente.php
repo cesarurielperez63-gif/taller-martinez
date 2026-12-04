@@ -30,6 +30,15 @@ class Cliente {
         return $clientes;
     }
 
+    public function listarTodosVehiculos(): array {
+        return $this->pdo->query(
+            "SELECT v.id, v.placa, v.marca, v.modelo, v.anio, c.nombre AS cliente_nombre
+             FROM vehiculos v
+             INNER JOIN clientes c ON c.id = v.cliente_id
+             ORDER BY v.id DESC"
+        )->fetchAll();
+    }
+
     public function crearConVehiculo(array $data): array {
         $nombre   = trim($data['nombre'] ?? '');
         $telefono = trim($data['telefono'] ?? '');
@@ -47,7 +56,6 @@ class Cliente {
             return ['ok' => false, 'error' => 'Verifica los datos del vehículo (placa, marca, modelo y año válido).'];
         }
 
-        // Validar placa única antes de insertar (HU2)
         $chkPlaca = $this->pdo->prepare("SELECT id FROM vehiculos WHERE placa = ? LIMIT 1");
         $chkPlaca->execute([$placa]);
         if ($chkPlaca->fetch()) {
