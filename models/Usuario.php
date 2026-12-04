@@ -37,7 +37,6 @@ class Usuario {
             return ['ok' => false, 'error' => $msg];
         }
 
-        // Login exitoso: reiniciar contador y regenerar ID de sesión
         $this->pdo->prepare(
             "UPDATE usuarios SET intentos_fallidos = 0, bloqueado_hasta = NULL WHERE id = ?"
         )->execute([$user['id']]);
@@ -53,5 +52,48 @@ class Usuario {
                 'rol'    => $user['rol'],
             ],
         ];
+    }
+
+    public function listarMecanicos(): array {
+        $stmt = $this->pdo->query(
+            "SELECT id, nombre, email, activo, creado_en FROM usuarios WHERE rol = 'mecanico' ORDER BY id DESC"
+        );
+        return $stmt->fetchAll();
+    }
+
+    public function listarMecanicosActivos(): array {
+        $stmt = $this->pdo->query(
+            "SELECT id, nombre, email FROM usuarios WHERE rol = 'mecanico' AND activo = 1 ORDER BY nombre ASC"
+        );
+        return $stmt->fetchAll();
+    }
+
+    public function crearMecanico(string $nombre, string $email, string $password): array {
+        $email = strtolower(trim($email));
+        $nombre = trim($nombre);
+
+        if ($nombre === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($password) < 6) {
+            return ['ok' => false, 'error' => 'Completa nombre, correo válido y contraseña de al menos 6 caracteres.'];
+        }
+
+        $existe = $this->pdo->prepare("SELECT id FROM usuarios WHERE email = ? LIMIT 1");
+        $existe->execute([$email]);
+        if ($existe->fetch()) {
+            return ['ok' => false, 'error' => 'Ya existe una cuenta registrada con ese correo.'];
+        }
+
+        $stmt = $this->pdo->prepare(
+            "INSERT INTO usuarios (nombre, email, password_hash, rol, activo) VALUES (?, ?, ?, 'mecanico', 1)"
+        );
+        $stmt->execute([$nombre, $email, password_hash($password, PASSWORD_BCRYPT)]);
+
+        return ['ok' => true];
+    }
+
+    public function toggleMecanico(int $id): bool {
+        $stmt = $this->pdo->prepare(
+            "UPDATE usuarios SET activo = IF(activo = 1, 0, 1) WHERE id = ? AND rol = 'mecanico'"
+        );
+        return $stmt->execute([$id]);
     }
 }

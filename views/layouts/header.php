@@ -11,10 +11,20 @@
 <?php if ($user): ?>
 <header class="bg-slate-900 text-white shadow">
     <div class="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-        <a href="<?= e(home_by_role($user['rol'])) ?>" class="font-bold text-lg tracking-tight">
-            🔧 Taller Martínez
-        </a>
-        <div class="flex items-center gap-4 text-sm">
+        <div class="flex flex-wrap items-center gap-4">
+            <a href="<?= e(home_by_role($user['rol'])) ?>" class="font-bold text-lg tracking-tight">
+                🔧 Taller Martínez
+            </a>
+            <?php if ($user['rol'] === 'admin'): ?>
+                <nav class="flex flex-wrap gap-3 text-sm text-slate-200">
+                    <a href="/admin" class="hover:text-white">Inicio</a>
+                    <a href="/admin/clientes" class="hover:text-white">Clientes y Vehículos</a>
+                    <a href="/admin/mecanicos" class="hover:text-white">Mecánicos</a>
+                    <a href="/admin/catalogo" class="hover:text-white">Catálogo</a>
+                </nav>
+            <?php endif; ?>
+        </div>
+        <div class="flex items-center gap-3 text-sm">
             <span class="px-2.5 py-1 rounded-full bg-slate-700 capitalize">
                 <?= e($user['nombre']) ?> (<?= e($user['rol']) ?>)
             </span>
