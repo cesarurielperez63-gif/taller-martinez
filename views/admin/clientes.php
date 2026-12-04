@@ -2,7 +2,6 @@
 <h1 class="text-2xl font-bold mb-6">Clientes y Vehículos</h1>
 
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
-    <!-- Formulario 1: Cliente nuevo + primer vehículo -->
     <div class="bg-white p-5 rounded-xl shadow border border-slate-200">
         <h2 class="font-bold text-lg mb-4">Registrar nuevo cliente y vehículo</h2>
         <form method="POST" action="/admin/clientes/crear" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -46,7 +45,6 @@
         </form>
     </div>
 
-    <!-- Formulario 2: Agregar otro vehículo a cliente existente -->
     <div class="bg-white p-5 rounded-xl shadow border border-slate-200 h-fit">
         <h2 class="font-bold text-lg mb-4">Agregar vehículo a cliente existente</h2>
         <form method="POST" action="/admin/vehiculos/crear" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -83,7 +81,6 @@
     </div>
 </div>
 
-<!-- Listado de clientes y sus vehículos -->
 <div class="bg-white p-5 rounded-xl shadow border border-slate-200">
     <h2 class="font-bold text-lg mb-4">Directorio registrado</h2>
     <div class="space-y-4">
@@ -100,9 +97,12 @@
                 </div>
                 <div class="flex flex-wrap gap-2 mt-2">
                     <?php foreach ($c['vehiculos'] as $v): ?>
-                        <span class="text-xs bg-blue-50 border border-blue-200 text-blue-900 px-3 py-1.5 rounded-lg">
-                            <strong><?= e($v['placa']) ?></strong> · <?= e($v['marca']) ?> <?= e($v['modelo']) ?> (<?= (int) $v['anio'] ?>)
-                        </span>
+                        <div class="text-xs bg-blue-50 border border-blue-200 text-blue-900 px-3 py-1.5 rounded-lg flex items-center gap-2">
+                            <span><strong><?= e($v['placa']) ?></strong> · <?= e($v['marca']) ?> <?= e($v['modelo']) ?> (<?= (int) $v['anio'] ?>)</span>
+                            <a href="/admin/vehiculos/<?= (int) $v['id'] ?>/historial" class="text-blue-700 underline font-semibold">
+                                Ver historial
+                            </a>
+                        </div>
                     <?php endforeach; ?>
                 </div>
             </div>

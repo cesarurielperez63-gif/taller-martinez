@@ -1,20 +1,42 @@
 <?php
 require_once __DIR__ . '/../models/Usuario.php';
 require_once __DIR__ . '/../models/Catalogo.php';
+require_once __DIR__ . '/../models/Orden.php';
 
 class AdminController {
     private Usuario $usuarioModel;
     private Catalogo $catalogoModel;
+    private Orden $ordenModel;
 
     public function __construct(PDO $pdo) {
-        $this->usuarioModel = new Usuario($pdo);
+        $this->usuarioModel  = new Usuario($pdo);
         $this->catalogoModel = new Catalogo($pdo);
+        $this->ordenModel    = new Orden($pdo);
     }
 
     public function dashboard(): void {
         AuthMiddleware::requireRole(['admin']);
-        $titulo = 'Panel Administrador';
+        $titulo = 'Dashboard Administrador';
+        $metricas = $this->ordenModel->obtenerMetricasDashboard();
         require __DIR__ . '/../views/admin/dashboard.php';
+    }
+
+    public function historialVehiculo(int $vehiculoId): void {
+        AuthMiddleware::requireRole(['admin']);
+        $vehiculo = $this->ordenModel->obtenerVehiculoConDueno($vehiculoId);
+        if (!$vehiculo) {
+            http_response_code(404);
+            require __DIR__ . '/../views/errors/404.php';
+            exit;
+        }
+
+        $fechaInicio = $_GET['fecha_inicio'] ?? '';
+        $fechaFin    = $_GET['fecha_fin'] ?? '';
+        $ordenes     = $this->ordenModel->historialPorVehiculo($vehiculoId, $fechaInicio ?: null, $fechaFin ?: null);
+        $titulo      = 'Historial · ' . $vehiculo['placa'];
+        $urlBase     = "/admin/vehiculos/{$vehiculoId}/historial";
+        $urlVolver   = '/admin/clientes';
+        require __DIR__ . '/../views/ordenes/historial.php';
     }
 
     public function mecanicos(): void {

@@ -17,7 +17,7 @@
             </a>
             <?php if ($user['rol'] === 'admin'): ?>
                 <nav class="flex flex-wrap gap-3 text-sm text-slate-200">
-                    <a href="/admin" class="hover:text-white">Inicio</a>
+                    <a href="/admin" class="hover:text-white">Dashboard</a>
                     <a href="/admin/ordenes" class="hover:text-white font-semibold text-blue-300">Órdenes</a>
                     <a href="/admin/clientes" class="hover:text-white">Clientes</a>
                     <a href="/admin/mecanicos" class="hover:text-white">Mecánicos</a>
@@ -26,6 +26,10 @@
             <?php elseif ($user['rol'] === 'mecanico'): ?>
                 <nav class="flex flex-wrap gap-3 text-sm text-slate-200">
                     <a href="/mecanico" class="hover:text-white font-semibold text-blue-300">Mis Órdenes</a>
+                </nav>
+            <?php elseif ($user['rol'] === 'cliente'): ?>
+                <nav class="flex flex-wrap gap-3 text-sm text-slate-200">
+                    <a href="/cliente" class="hover:text-white font-semibold text-blue-300">Mis Vehículos y Órdenes</a>
                 </nav>
             <?php endif; ?>
         </div>

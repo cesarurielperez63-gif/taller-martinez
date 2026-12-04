@@ -2,7 +2,6 @@
 class Orden {
     private PDO $pdo;
 
-    // Transiciones permitidas para el taller (Esperando aprobación la decide el cliente en Bloque 4)
     public const TRANSICIONES_TALLER = [
         'Recibido'       => 'En diagnóstico',
         'En diagnóstico' => 'Esperando aprobación',
@@ -44,6 +43,68 @@ class Orden {
              ORDER BY FIELD(o.estado, 'En reparación', 'En diagnóstico', 'Recibido', 'Pausada', 'Esperando aprobación', 'Listo', 'Entregado'), o.id DESC"
         );
         $stmt->execute([$mecanicoId]);
+        return $stmt->fetchAll();
+    }
+
+    public function listarPorClienteUsuario(int $usuarioId): array {
+        $stmt = $this->pdo->prepare(
+            "SELECT o.*, v.placa, v.marca, v.modelo, v.anio, u.nombre AS mecanico_nombre
+             FROM ordenes o
+             INNER JOIN vehiculos v ON v.id = o.vehiculo_id
+             INNER JOIN clientes c ON c.id = v.cliente_id
+             INNER JOIN usuarios u ON u.id = o.mecanico_id
+             WHERE c.usuario_id = ?
+             ORDER BY FIELD(o.estado, 'Esperando aprobación', 'Listo', 'En reparación', 'En diagnóstico', 'Pausada', 'Recibido', 'Entregado'), o.id DESC"
+        );
+        $stmt->execute([$usuarioId]);
+        return $stmt->fetchAll();
+    }
+
+    public function listarVehiculosPorClienteUsuario(int $usuarioId): array {
+        $stmt = $this->pdo->prepare(
+            "SELECT v.*, COUNT(o.id) AS total_ordenes
+             FROM vehiculos v
+             INNER JOIN clientes c ON c.id = v.cliente_id
+             LEFT JOIN ordenes o ON o.vehiculo_id = v.id
+             WHERE c.usuario_id = ?
+             GROUP BY v.id
+             ORDER BY v.id DESC"
+        );
+        $stmt->execute([$usuarioId]);
+        return $stmt->fetchAll();
+    }
+
+    public function obtenerVehiculoConDueno(int $vehiculoId): ?array {
+        $stmt = $this->pdo->prepare(
+            "SELECT v.*, c.nombre AS cliente_nombre, c.telefono AS cliente_telefono, c.usuario_id
+             FROM vehiculos v
+             INNER JOIN clientes c ON c.id = v.cliente_id
+             WHERE v.id = ? LIMIT 1"
+        );
+        $stmt->execute([$vehiculoId]);
+        $row = $stmt->fetch();
+        return $row ?: null;
+    }
+
+    public function historialPorVehiculo(int $vehiculoId, ?string $fechaInicio = null, ?string $fechaFin = null): array {
+        $sql = "SELECT o.*, u.nombre AS mecanico_nombre
+                FROM ordenes o
+                INNER JOIN usuarios u ON u.id = o.mecanico_id
+                WHERE o.vehiculo_id = ?";
+        $params = [$vehiculoId];
+
+        if ($fechaInicio && preg_match('/^\d{4}-\d{2}-\d{2}$/', $fechaInicio)) {
+            $sql .= " AND DATE(o.creado_en) >= ?";
+            $params[] = $fechaInicio;
+        }
+        if ($fechaFin && preg_match('/^\d{4}-\d{2}-\d{2}$/', $fechaFin)) {
+            $sql .= " AND DATE(o.creado_en) <= ?";
+            $params[] = $fechaFin;
+        }
+
+        $sql .= " ORDER BY o.creado_en DESC, o.id DESC";
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute($params);
         return $stmt->fetchAll();
     }
 
@@ -102,21 +163,18 @@ class Orden {
             return ['ok' => false, 'error' => 'Completa vehículo, mecánico activo, kilometraje válido y falla reportada.'];
         }
 
-        // Verificar que exista el vehículo
         $chkVeh = $this->pdo->prepare("SELECT id FROM vehiculos WHERE id = ? LIMIT 1");
         $chkVeh->execute([$vehiculoId]);
         if (!$chkVeh->fetch()) {
             return ['ok' => false, 'error' => 'El vehículo seleccionado no existe.'];
         }
 
-        // Verificar que el mecánico exista y esté activo (HU3)
         $chkMec = $this->pdo->prepare("SELECT id FROM usuarios WHERE id = ? AND rol = 'mecanico' AND activo = 1 LIMIT 1");
         $chkMec->execute([$mecanicoId]);
         if (!$chkMec->fetch()) {
             return ['ok' => false, 'error' => 'Debes asignar un mecánico activo.'];
         }
 
-        // Validar fotos antes de insertar (máx. 5, JPG/PNG, <= 2MB)
         $fotosValidadas = [];
         if ($files && isset($files['name']) && is_array($files['name'])) {
             $permitidos = ['image/jpeg' => 'jpg', 'image/png' => 'png'];
@@ -159,17 +217,14 @@ class Orden {
             $stmt->execute([$folioTemp, $vehiculoId, $mecanicoId, $kilometraje, $falla]);
             $ordenId = (int) $this->pdo->lastInsertId();
 
-            // Folio único automático definitivo: TM-2026-0001
             $folio = sprintf('TM-%s-%04d', date('Y'), $ordenId);
             $this->pdo->prepare("UPDATE ordenes SET folio = ? WHERE id = ?")->execute([$folio, $ordenId]);
 
-            // Primer registro en la bitácora
             $this->pdo->prepare(
                 "INSERT INTO orden_bitacora (orden_id, usuario_id, estado_anterior, estado_nuevo, nota)
                  VALUES (?, ?, NULL, 'Recibido', 'Vehículo recibido y orden generada')"
             )->execute([$ordenId, $creadorId]);
 
-            // Guardar fotos en public/uploads
             $uploadDir = __DIR__ . '/../public/uploads';
             if (!is_dir($uploadDir)) {
                 mkdir($uploadDir, 0755, true);
@@ -177,19 +232,18 @@ class Orden {
             $stmtFoto = $this->pdo->prepare("INSERT INTO orden_fotos (orden_id, ruta_archivo) VALUES (?, ?)");
             foreach ($fotosValidadas as $f) {
                 $nombreSeguro = "ord_{$ordenId}_" . bin2hex(random_bytes(8)) . '.' . $f['ext'];
-                $destino = $uploadDir . '/' . $nombreSeguro;
-                if (!move_uploaded_file($f['tmp'], $destino)) {
+                $destino = $uploadDir . '/' .$nombreSeguro;
+                if (!move_uploaded_file($f['tmp'],$destino)) {
                     throw new RuntimeException('No se pudo guardar una imagen en el servidor.');
                 }
-                $archivosMovidos[] = $destino;
-                $stmtFoto->execute([$ordenId, '/uploads/' . $nombreSeguro]);
+                $archivosMovidos[] =$destino;
+                $stmtFoto->execute([$ordenId, '/uploads/' .$nombreSeguro]);
             }
 
             $this->pdo->commit();
-            return ['ok' => true, 'id' => $ordenId, 'folio' => $folio];
-        } catch (Throwable $e) {
-            $this->pdo->rollBack();
-            foreach ($archivosMovidos as $ruta) {
+            return ['ok' => true, 'id' => $ordenId, 'folio' =>$folio];
+        } catch (Throwable $e) {$this->pdo->rollBack();
+            foreach ($archivosMovidos as$ruta) {
                 if (file_exists($ruta)) unlink($ruta);
             }
             error_log('Error crear orden: ' . $e->getMessage());
@@ -197,123 +251,218 @@ class Orden {
         }
     }
 
-    public function guardarDiagnostico(int $ordenId, string $diagnostico): array {
+    public function guardarDiagnostico(int $ordenId, string$diagnostico): array {
         $diagnostico = trim($diagnostico);
-        $stmt = $this->pdo->prepare("SELECT estado FROM ordenes WHERE id = ? LIMIT 1");
+        $stmt =$this->pdo->prepare("SELECT estado FROM ordenes WHERE id = ? LIMIT 1");
         $stmt->execute([$ordenId]);
-        $estado = $stmt->fetchColumn();
+        $estado =$stmt->fetchColumn();
 
         if (!$estado) return ['ok' => false, 'error' => 'Orden no encontrada.'];
         if ($estado === 'Entregado') return ['ok' => false, 'error' => 'No se puede editar una orden ya entregada.'];
 
         $this->pdo->prepare("UPDATE ordenes SET diagnostico = ? WHERE id = ?")
-            ->execute([$diagnostico, $ordenId]);
+            ->execute([$diagnostico,$ordenId]);
         return ['ok' => true];
     }
 
-    public function avanzarEstado(int $ordenId, string $nuevoEstado, int $usuarioId, string $nota = ''): array {
-        $stmt = $this->pdo->prepare("SELECT estado FROM ordenes WHERE id = ? LIMIT 1");
+    public function avanzarEstado(int $ordenId, string $nuevoEstado, int$usuarioId, string $nota = ''): array {
+        $stmt =$this->pdo->prepare("SELECT estado FROM ordenes WHERE id = ? LIMIT 1");
         $stmt->execute([$ordenId]);
-        $estadoActual = $stmt->fetchColumn();
+        $estadoActual =$stmt->fetchColumn();
 
         if (!$estadoActual) {
             return ['ok' => false, 'error' => 'Orden no encontrada.'];
         }
 
         $siguientePermitido = self::TRANSICIONES_TALLER[$estadoActual] ?? null;
-        if ($siguientePermitido !== $nuevoEstado) {
+        if ($siguientePermitido !==$nuevoEstado) {
             return ['ok' => false, 'error' => "Transición no permitida: desde '{$estadoActual}' no puedes pasar a '{$nuevoEstado}'."];
         }
 
         try {
             $this->pdo->beginTransaction();
 
-            // Si reenvía desde Pausada a Esperando aprobación, reinicia decisión del cliente
-            if ($estadoActual === 'Pausada' && $nuevoEstado === 'Esperando aprobación') {
+            if ($estadoActual === 'Pausada' &&$nuevoEstado === 'Esperando aprobación') {
                 $this->pdo->prepare(
                     "UPDATE ordenes SET estado = ?, decision_cliente = 'pendiente', motivo_rechazo = NULL, fecha_decision = NULL WHERE id = ?"
-                )->execute([$nuevoEstado, $ordenId]);
+                )->execute([$nuevoEstado,$ordenId]);
             } else {
                 $this->pdo->prepare("UPDATE ordenes SET estado = ? WHERE id = ?")
-                    ->execute([$nuevoEstado, $ordenId]);
+                    ->execute([$nuevoEstado,$ordenId]);
             }
 
             $notaFinal = trim($nota) !== '' ? trim($nota) : "Cambio de etapa a {$nuevoEstado}";
             $this->pdo->prepare(
                 "INSERT INTO orden_bitacora (orden_id, usuario_id, estado_anterior, estado_nuevo, nota)
                  VALUES (?, ?, ?, ?, ?)"
-            )->execute([$ordenId, $usuarioId, $estadoActual, $nuevoEstado, $notaFinal]);
+            )->execute([$ordenId,$usuarioId, $estadoActual,$nuevoEstado, $notaFinal]);
 
             $this->pdo->commit();
             return ['ok' => true];
-        } catch (Throwable $e) {
-            $this->pdo->rollBack();
+        } catch (Throwable $e) {$this->pdo->rollBack();
             error_log('Error avanzarEstado: ' . $e->getMessage());
             return ['ok' => false, 'error' => 'No se pudo actualizar el estado.'];
         }
     }
 
-    public function agregarDetalle(int $ordenId, int $catalogoId, int $cantidad): array {
+    // HU7: Aprobación o rechazo del presupuesto por el cliente dueño de la orden
+    public function registrarDecisionCliente(int $ordenId, int$usuarioId, string $decision, ?string $motivo = null): array {
+        $stmt =$this->pdo->prepare(
+            "SELECT o.estado, c.usuario_id AS cliente_usuario_id
+             FROM ordenes o
+             INNER JOIN vehiculos v ON v.id = o.vehiculo_id
+             INNER JOIN clientes c ON c.id = v.cliente_id
+             WHERE o.id = ? LIMIT 1"
+        );
+        $stmt->execute([$ordenId]);
+        $orden =$stmt->fetch();
+
+        if (!$orden || (int) $orden['cliente_usuario_id'] !==$usuarioId) {
+            return ['ok' => false, 'error' => 'No tienes permiso para responder esta orden.'];
+        }
+        if ($orden['estado'] !== 'Esperando aprobación') {
+            return ['ok' => false, 'error' => 'Esta orden no está en espera de aprobación.'];
+        }
+
+        $motivoLimpio = trim($motivo ?? '');
+        if ($decision === 'rechazado' &&$motivoLimpio === '') {
+            return ['ok' => false, 'error' => 'Debes indicar el motivo del rechazo para pausar la orden.'];
+        }
+
+        $nuevoEstado = ($decision === 'aprobado') ? 'En reparación' : 'Pausada';
+        $notaBitacora = ($decision === 'aprobado')
+            ? 'Presupuesto aprobado por el cliente'
+            : 'Presupuesto rechazado por el cliente: ' . $motivoLimpio;
+
+        try {
+            $this->pdo->beginTransaction();
+
+            $this->pdo->prepare(
+                "UPDATE ordenes
+                 SET estado = ?, decision_cliente = ?, motivo_rechazo = ?, fecha_decision = NOW()
+                 WHERE id = ?"
+            )->execute([
+                $nuevoEstado,
+                $decision,$decision === 'rechazado' ? $motivoLimpio : null,$ordenId,
+            ]);
+
+            $this->pdo->prepare(
+                "INSERT INTO orden_bitacora (orden_id, usuario_id, estado_anterior, estado_nuevo, nota)
+                 VALUES (?, ?, 'Esperando aprobación', ?, ?)"
+            )->execute([$ordenId, $usuarioId,$nuevoEstado, $notaBitacora]);
+
+            $this->pdo->commit();
+            return ['ok' => true];
+        } catch (Throwable $e) {$this->pdo->rollBack();
+            error_log('Error registrarDecisionCliente: ' . $e->getMessage());
+            return ['ok' => false, 'error' => 'No se pudo registrar tu decisión.'];
+        }
+    }
+
+    public function agregarDetalle(int $ordenId, int $catalogoId, int$cantidad): array {
         if ($cantidad <= 0) {
             return ['ok' => false, 'error' => 'La cantidad debe ser un número entero mayor a 0.'];
         }
 
-        $estado = $this->pdo->prepare("SELECT estado FROM ordenes WHERE id = ? LIMIT 1");
+        $estado =$this->pdo->prepare("SELECT estado FROM ordenes WHERE id = ? LIMIT 1");
         $estado->execute([$ordenId]);
-        $est = $estado->fetchColumn();
-        if (!$est || $est === 'Entregado') {
+        $est =$estado->fetchColumn();
+        if (!$est ||$est === 'Entregado') {
             return ['ok' => false, 'error' => 'No se pueden agregar conceptos a esta orden.'];
         }
 
-        $stmtCat = $this->pdo->prepare("SELECT precio_unitario FROM catalogo WHERE id = ? AND activo = 1 LIMIT 1");
+        $stmtCat =$this->pdo->prepare("SELECT precio_unitario FROM catalogo WHERE id = ? AND activo = 1 LIMIT 1");
         $stmtCat->execute([$catalogoId]);
-        $precio = $stmtCat->fetchColumn();
+        $precio =$stmtCat->fetchColumn();
         if ($precio === false) {
             return ['ok' => false, 'error' => 'El concepto elegido no está disponible en el catálogo.'];
         }
 
         try {
-            $this->pdo->beginTransaction();
-            $this->pdo->prepare(
+            $this->pdo->beginTransaction();$this->pdo->prepare(
                 "INSERT INTO orden_detalles (orden_id, catalogo_id, cantidad, precio_unitario) VALUES (?, ?, ?, ?)"
-            )->execute([$ordenId, $catalogoId, $cantidad, $precio]);
+            )->execute([$ordenId,$catalogoId, $cantidad,$precio]);
 
-            $this->recalcularTotal($ordenId);
-            $this->pdo->commit();
+            $this->recalcularTotal($ordenId);$this->pdo->commit();
             return ['ok' => true];
-        } catch (Throwable $e) {
-            $this->pdo->rollBack();
+        } catch (Throwable $e) {$this->pdo->rollBack();
             error_log('Error agregarDetalle: ' . $e->getMessage());
             return ['ok' => false, 'error' => 'No se pudo agregar el concepto.'];
         }
     }
 
-    public function eliminarDetalle(int $ordenId, int $detalleId): array {
-        $stmt = $this->pdo->prepare("SELECT estado FROM ordenes WHERE id = ? LIMIT 1");
+    public function eliminarDetalle(int $ordenId, int$detalleId): array {
+        $stmt =$this->pdo->prepare("SELECT estado FROM ordenes WHERE id = ? LIMIT 1");
         $stmt->execute([$ordenId]);
-        $est = $stmt->fetchColumn();
-        if (!$est || $est === 'Entregado') {
+        $est =$stmt->fetchColumn();
+        if (!$est ||$est === 'Entregado') {
             return ['ok' => false, 'error' => 'No se puede modificar una orden entregada.'];
         }
 
         try {
-            $this->pdo->beginTransaction();
-            $this->pdo->prepare("DELETE FROM orden_detalles WHERE id = ? AND orden_id = ?")
-                ->execute([$detalleId, $ordenId]);
-            $this->recalcularTotal($ordenId);
-            $this->pdo->commit();
+            $this->pdo->beginTransaction();$this->pdo->prepare("DELETE FROM orden_detalles WHERE id = ? AND orden_id = ?")
+                ->execute([$detalleId, $ordenId]);$this->recalcularTotal($ordenId);$this->pdo->commit();
             return ['ok' => true];
-        } catch (Throwable $e) {
-            $this->pdo->rollBack();
+        } catch (Throwable $e) {$this->pdo->rollBack();
             return ['ok' => false, 'error' => 'No se pudo eliminar el concepto.'];
         }
     }
 
-    private function recalcularTotal(int $ordenId): void {
-        $this->pdo->prepare(
+    // HU9: Métricas ejecutivas para el Dashboard de Don Ernesto
+    public function obtenerMetricasDashboard(): array {
+        $resumen =$this->pdo->query(
+            "SELECT
+                COUNT(*) AS total_ordenes,
+                SUM(CASE WHEN estado != 'Entregado' THEN 1 ELSE 0 END) AS ordenes_activas,
+                SUM(CASE WHEN estado = 'Esperando aprobación' THEN 1 ELSE 0 END) AS esperando_aprobacion,
+                SUM(CASE WHEN estado = 'Listo' THEN 1 ELSE 0 END) AS listas_entrega,
+                COALESCE(SUM(CASE WHEN estado = 'Entregado' AND YEAR(actualizado_en) = YEAR(CURDATE()) AND MONTH(actualizado_en) = MONTH(CURDATE()) THEN total ELSE 0 END), 0) AS ingresos_mes,
+                COALESCE(SUM(CASE WHEN estado = 'Entregado' THEN total ELSE 0 END), 0) AS ingresos_totales,
+                COALESCE(SUM(CASE WHEN estado != 'Entregado' THEN total ELSE 0 END), 0) AS monto_en_proceso
+             FROM ordenes"
+        )->fetch();
+
+        $porEstadoRows =$this->pdo->query(
+            "SELECT estado, COUNT(*) AS cantidad FROM ordenes GROUP BY estado"
+        )->fetchAll();
+        $porEstado = [];
+        foreach ($porEstadoRows as $r) {$porEstado[$r['estado']] = (int)$r['cantidad'];
+        }
+
+        $cargaMecanicos =$this->pdo->query(
+            "SELECT u.nombre,
+                    COUNT(CASE WHEN o.estado != 'Entregado' THEN o.id END) AS activas,
+                    COUNT(CASE WHEN o.estado = 'Entregado' THEN o.id END) AS entregadas
+             FROM usuarios u
+             LEFT JOIN ordenes o ON o.mecanico_id = u.id
+             WHERE u.rol = 'mecanico' AND u.activo = 1
+             GROUP BY u.id, u.nombre
+             ORDER BY activas DESC, u.nombre ASC"
+        )->fetchAll();
+
+        $recientes =$this->pdo->query(
+            "SELECT o.id, o.folio, o.estado, o.total, o.creado_en,
+                    v.placa, v.marca, v.modelo, c.nombre AS cliente_nombre, u.nombre AS mecanico_nombre
+             FROM ordenes o
+             INNER JOIN vehiculos v ON v.id = o.vehiculo_id
+             INNER JOIN clientes c ON c.id = v.cliente_id
+             INNER JOIN usuarios u ON u.id = o.mecanico_id
+             ORDER BY o.id DESC
+             LIMIT 5"
+        )->fetchAll();
+
+        return [
+            'resumen'         => $resumen,
+            'por_estado'      => $porEstado,
+            'carga_mecanicos' => $cargaMecanicos,
+            'recientes'       => $recientes,
+        ];
+    }
+
+    private function recalcularTotal(int $ordenId): void {$this->pdo->prepare(
             "UPDATE ordenes
              SET total = (SELECT COALESCE(SUM(subtotal), 0) FROM orden_detalles WHERE orden_id = ?)
              WHERE id = ?"
-        )->execute([$ordenId, $ordenId]);
+        )->execute([$ordenId,$ordenId]);
     }
 }
